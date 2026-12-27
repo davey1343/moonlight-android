@@ -42,6 +42,11 @@
         android:name="android.hardware.type.pc"
         android:required="false"/>
 
+    <queries>
+        <!-- PlayStation streaming app -->
+        <package android:name="io.github.yazanj082.momiji" />
+    </queries>
+
     <application
         android:name=".homeassistant.HomeAssistantApplication"
         android:allowBackup="true"

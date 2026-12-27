@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -32,6 +32,7 @@ jobs:
           if [ -n "$HA_KEYSTORE_BASE64" ]; then
             echo "$HA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ha.jks"
             export HA_KEYSTORE_FILE="$RUNNER_TEMP/ha.jks"
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
           else
             echo "::warning::No signing key set, so this APK can't update an earlier build"
           fi
@@ -41,3 +42,12 @@ jobs:
           name: moonlight-ha-${{ github.sha }}
           path: app/build/outputs/apk/nonRoot/release/*.apk
           if-no-files-found: error
+      - name: Publish release
+        if: ${{ env.SIGNED == 'yes' && github.ref == 'refs/heads/feature/ha-launch-and-status' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/nonRoot/release/*.apk moonlight-ha.apk
+          gh release create "ha-${{ github.run_number }}" moonlight-ha.apk --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest --title "Moonlight HA build ${{ github.run_number }}" \
+            --notes "Unofficial build of Moonlight for Android with Home Assistant features. Not from the Moonlight team."

@@ -306,6 +306,8 @@
 
     <!-- Home Assistant -->
     <string name="ha_app_not_found">Couldn\'t find \"%1$s\" in the PC\'s game list</string>
+    <string name="ha_playstation">PlayStation</string>
+    <string name="ha_playstation_missing">The PlayStation app (Momiji) isn\'t installed on this screen yet</string>
     <string name="ha_reminder_title">Switch your controller to this monitor</string>
     <string name="ha_reminder_step1">Hold Square first</string>
     <string name="ha_reminder_step2">Keep holding it, add PS</string>

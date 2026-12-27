@@ -16,9 +16,34 @@ import java.util.Collections;
 import java.util.Comparator;
 
 public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
+    // The PlayStation tile, always after the PCs. It isn't in the item list, so PC updates never touch it.
+    private final PcView.ComputerObject playStation;
 
     public PcGridAdapter(Context context, PreferenceConfiguration prefs) {
         super(context, getLayoutIdForPreferences(prefs));
+
+        ComputerDetails details = new ComputerDetails();
+        details.name = context.getString(R.string.ha_playstation);
+        details.uuid = "playstation";
+        playStation = new PcView.ComputerObject(details);
+    }
+
+    public boolean isPlayStation(int position) {
+        return position == itemList.size();
+    }
+
+    public boolean hasComputers() {
+        return !itemList.isEmpty();
+    }
+
+    @Override
+    public int getCount() {
+        return itemList.size() + 1;
+    }
+
+    @Override
+    public Object getItem(int i) {
+        return isPlayStation(i) ? playStation : super.getItem(i);
     }
 
     private static int getLayoutIdForPreferences(PreferenceConfiguration prefs) {
@@ -50,6 +75,16 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
 
     @Override
     public void populateView(View parentView, ImageView imgView, ProgressBar prgView, TextView txtView, ImageView overlayView, PcView.ComputerObject obj) {
+        if (obj == playStation) {
+            imgView.setImageResource(R.drawable.ic_playstation_tile);
+            imgView.setAlpha(1.0f);
+            prgView.setVisibility(View.INVISIBLE);
+            txtView.setText(obj.details.name);
+            txtView.setAlpha(1.0f);
+            overlayView.setVisibility(View.GONE);
+            return;
+        }
+
         imgView.setImageResource(R.drawable.ic_computer);
         if (obj.details.state == ComputerDetails.State.ONLINE) {
             imgView.setAlpha(1.0f);
