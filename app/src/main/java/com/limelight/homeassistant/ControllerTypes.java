@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.preference.PreferenceManager;
 
 import com.limelight.LimeLog;
 
@@ -23,8 +24,10 @@ import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -77,6 +80,9 @@ public class ControllerTypes {
 
         SharedPreferences.Editor editor = prefs(context).edit();
         boolean valid = false;
+        boolean hasGameList = false;
+        Set<String> games = new HashSet<>();
+        Map<String, String> stream = new HashMap<>();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 new FileInputStream(file), StandardCharsets.UTF_8))) {
             String line;
@@ -101,12 +107,25 @@ public class ControllerTypes {
                     valid = !value.isEmpty();
                 } else if (key.equals("default")) {
                     editor.putString("default", value);
+                } else if (key.equals("report_url")) {
+                    StreamReporter.saveReportUrl(context, value);
+                } else if (key.equals("game_list")) {
+                    hasGameList = value.equals("1");
+                } else if (key.equals("game")) {
+                    games.add(value);
+                } else if (key.equals("resolution") || key.equals("fps") || key.equals("bitrate_kbps")) {
+                    stream.put(key, value);
                 }
             }
         } catch (IOException e) {
             LimeLog.warning("Couldn't read vibepollo.ini: " + e.getMessage());
             return;
         }
+
+        if (hasGameList) {
+            GameFilter.save(context, games);
+        }
+        applyStreamQuality(context, stream);
 
         if (valid) {
             editor.apply();
@@ -115,6 +134,25 @@ public class ControllerTypes {
         if (!file.delete()) {
             LimeLog.warning("Couldn't delete vibepollo.ini after reading it");
         }
+    }
+
+    /** Better starting settings than 720p. Anything already chosen in the settings is left alone. */
+    private static void applyStreamQuality(Context context, Map<String, String> stream) {
+        String resolution = stream.get("resolution");
+        String fps = stream.get("fps");
+        String bitrate = stream.get("bitrate_kbps");
+        SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
+        if (resolution == null || fps == null || bitrate == null ||
+                !resolution.matches("[0-9]{3,4}x[0-9]{3,4}") || !fps.matches("[0-9]{2,3}") ||
+                !bitrate.matches("[0-9]{4,6}") ||
+                !settings.getString("list_resolution", "1280x720").equals("1280x720")) {
+            return;
+        }
+        settings.edit()
+                .putString("list_resolution", resolution)
+                .putString("list_fps", fps)
+                .putInt("seekbar_bitrate_kbps", Integer.parseInt(bitrate))
+                .apply();
     }
 
     static void importConfigInBackground(Context context) {

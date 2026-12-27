@@ -268,7 +268,7 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
         // Get the latest controller types for the badges
         ControllerTypes.refresh(this, computer.serverCert, ok -> {
             if (appGridAdapter != null) {
-                appGridAdapter.notifyDataSetChanged();
+                appGridAdapter.updateGameFilter(AppView.this);
             }
         });
 

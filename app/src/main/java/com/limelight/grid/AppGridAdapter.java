@@ -17,6 +17,7 @@ import com.limelight.grid.assets.MemoryAssetLoader;
 import com.limelight.grid.assets.NetworkAssetLoader;
 import com.limelight.homeassistant.ControllerType;
 import com.limelight.homeassistant.ControllerTypes;
+import com.limelight.homeassistant.GameFilter;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.preferences.PreferenceConfiguration;
 
@@ -38,6 +39,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
     private final boolean showHiddenApps;
 
     private CachedAppAssetLoader loader;
+    private final GameFilter gameFilter = new GameFilter();
     private final SharedPreferences starPrefs;
     private final Set<String> starred;
     private Set<Integer> hiddenAppIds = new HashSet<>();
@@ -52,7 +54,19 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         this.starPrefs = context.getSharedPreferences("StarredGames", Context.MODE_PRIVATE);
         this.starred = new HashSet<>(starPrefs.getStringSet(computer.uuid, new HashSet<String>()));
 
+        gameFilter.load(context);
+
         updateLayoutWithPreferences(context, prefs);
+    }
+
+    private boolean isShown(AppView.AppObject app) {
+        return showHiddenApps || (!app.isHidden && gameFilter.isAllowed(app.app.getAppName()));
+    }
+
+    /** Picks up changes to the list of games allowed on this screen */
+    public void updateGameFilter(Context context) {
+        gameFilter.load(context);
+        updateHiddenApps(new HashSet<>(hiddenAppIds), true);
     }
 
     public void updateHiddenApps(Set<Integer> newHiddenAppIds, boolean hideImmediately) {
@@ -65,7 +79,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
             for (AppView.AppObject app : allApps) {
                 app.isHidden = hiddenAppIds.contains(app.app.getAppId());
 
-                if (!app.isHidden || showHiddenApps) {
+                if (isShown(app)) {
                     itemList.add(app);
                 }
             }
@@ -165,7 +179,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         sortList(allApps);
 
         // Add the app to the adapter data if it's not hidden
-        if (showHiddenApps || !app.isHidden) {
+        if (isShown(app)) {
             // Queue a request to fetch this bitmap into cache
             loader.queueCacheLoad(app.app);
 
