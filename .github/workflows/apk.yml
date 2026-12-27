@@ -1,0 +1,43 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ 'feature/**' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Accept Android SDK licenses
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+      - name: Build
+        env:
+          HA_KEYSTORE_BASE64: ${{ secrets.HA_KEYSTORE_BASE64 }}
+          HA_KEYSTORE_PASSWORD: ${{ secrets.HA_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$HA_KEYSTORE_BASE64" ]; then
+            echo "$HA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ha.jks"
+            export HA_KEYSTORE_FILE="$RUNNER_TEMP/ha.jks"
+          else
+            echo "::warning::No signing key set, so this APK can't update an earlier build"
+          fi
+          ./gradlew assembleNonRootRelease
+      - uses: actions/upload-artifact@v7
+        with:
+          name: moonlight-ha-${{ github.sha }}
+          path: app/build/outputs/apk/nonRoot/release/*.apk
+          if-no-files-found: error

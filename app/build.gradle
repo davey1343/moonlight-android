@@ -169,7 +169,7 @@ android {
                 }
             }
 
-            applicationId "com.limelight"
+            applicationId "com.davey1343.moonlight"
             dimension "root"
             buildConfigField "boolean", "ROOT_BUILD", "false"
         }
@@ -198,6 +198,17 @@ android {
             // weird crashes due to missing drawable resources
             // when this split is enabled.
             enableSplit = false
+        }
+    }
+
+    signingConfigs {
+        homeAssistant {
+            if (System.getenv("HA_KEYSTORE_FILE")) {
+                storeFile file(System.getenv("HA_KEYSTORE_FILE"))
+                storePassword System.getenv("HA_KEYSTORE_PASSWORD")
+                keyAlias "moonlight"
+                keyPassword System.getenv("HA_KEYSTORE_PASSWORD")
+            }
         }
     }
 
@@ -239,7 +250,10 @@ android {
             //
             // TL;DR: Leave the following line alone!
             applicationIdSuffix ".unofficial"
-            resValue "string", "app_label", "Moonlight"
+            // Uses the permanent key from the GitHub secrets if it's set. Otherwise it's a throwaway
+            // debug key, so the next build can't be installed as an update over this one.
+            signingConfig System.getenv("HA_KEYSTORE_FILE") ? signingConfigs.homeAssistant : signingConfigs.debug
+            resValue "string", "app_label", "Moonlight HA"
             resValue "string", "app_label_root", "Moonlight (Root)"
 
             minifyEnabled true

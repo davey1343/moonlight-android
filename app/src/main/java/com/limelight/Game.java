@@ -17,6 +17,8 @@ import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PerfOverlayListener;
+import com.limelight.homeassistant.StreamReporter;
+import com.limelight.homeassistant.StreamStats;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.StreamConfiguration;
@@ -128,6 +130,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private int suppressPipRefCount = 0;
     private String pcName;
     private String appName;
+    private volatile StreamReporter streamReporter;
     private NvApp app;
     private float desiredRefreshRate;
 
@@ -311,6 +314,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         appName = Game.this.getIntent().getStringExtra(EXTRA_APP_NAME);
         pcName = Game.this.getIntent().getStringExtra(EXTRA_PC_NAME);
+
+        streamReporter = new StreamReporter(this, pcName, appName);
 
         String host = Game.this.getIntent().getStringExtra(EXTRA_HOST);
         int port = Game.this.getIntent().getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT);
@@ -2263,6 +2268,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private void stopConnection() {
         if (connecting || connected) {
             connecting = connected = false;
+            streamReporter.streamStopped("stream ended");
             updatePipAutoEnter();
 
             controllerHandler.stop();
@@ -2453,6 +2459,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
+
+                streamReporter.streamStarted();
 
                 updatePipAutoEnter();
 
@@ -2709,6 +2717,16 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 performanceOverlayView.setText(text);
             }
         });
+    }
+
+    @Override
+    public boolean wantsStreamStats() {
+        return streamReporter.isActive();
+    }
+
+    @Override
+    public void onStreamStats(StreamStats stats) {
+        streamReporter.pushStats(stats);
     }
 
     @Override

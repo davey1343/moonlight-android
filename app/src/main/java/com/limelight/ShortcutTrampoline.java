@@ -7,10 +7,14 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.SystemClock;
 
+import com.limelight.binding.PlatformBinding;
 import com.limelight.computers.ComputerDatabaseManager;
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
+import com.limelight.homeassistant.RemoteLaunch;
+import com.limelight.homeassistant.StreamReporter;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
@@ -28,10 +32,18 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ShortcutTrampoline extends Activity {
     private String uuidString;
-    private NvApp app;
+    private volatile NvApp app;
+
+    // Set when launched by a Home Assistant link
+    private RemoteLaunch remoteLaunch;
+    private long remoteLaunchDeadline;
+    private final AtomicBoolean remoteAppLookupStarted = new AtomicBoolean();
+    private final AtomicBoolean remoteLaunchHandled = new AtomicBoolean();
+
     private ArrayList<Intent> intentStack = new ArrayList<>();
 
     private int wakeHostTries = 10;
@@ -89,8 +101,41 @@ public class ShortcutTrampoline extends Activity {
                                 return;
                             }
 
+                            // Home Assistant may be starting the PC at the same time, so wait for it to boot
+                            if (remoteLaunch != null && details.state == ComputerDetails.State.OFFLINE &&
+                                    SystemClock.elapsedRealtime() < remoteLaunchDeadline) {
+                                if (details.macAddress != null) {
+                                    try {
+                                        WakeOnLanSender.sendWolPacket(details);
+                                    } catch (IOException e) {
+                                        e.printStackTrace();
+                                    }
+                                }
+                                ComputerManagerService.ComputerManagerBinder binder = managerBinder;
+                                if (binder != null) {
+                                    binder.invalidateStateForComputer(details.uuid);
+                                }
+                                return;
+                            }
+
+                            // Look the game up on the PC itself, as our saved list may be missing new games
+                            if (remoteLaunch != null && remoteLaunch.appName != null && app == null &&
+                                    details.state == ComputerDetails.State.ONLINE &&
+                                    details.pairState == PairingManager.PairState.PAIRED) {
+                                if (remoteAppLookupStarted.compareAndSet(false, true)) {
+                                    startRemoteAppLookup(new ComputerDetails(details), this);
+                                }
+                                return;
+                            }
+
+                            // The app lookup and the poller can both get here, but we must only launch once
+                            if (remoteLaunch != null && details.state != ComputerDetails.State.UNKNOWN &&
+                                    !remoteLaunchHandled.compareAndSet(false, true)) {
+                                return;
+                            }
+
                             // Try to wake the target PC if it's offline (up to some retry limit)
-                            if (details.state == ComputerDetails.State.OFFLINE && details.macAddress != null && --wakeHostTries >= 0) {
+                            if (remoteLaunch == null && details.state == ComputerDetails.State.OFFLINE && details.macAddress != null && --wakeHostTries >= 0) {
                                 try {
                                     // Make a best effort attempt to wake the target PC
                                     WakeOnLanSender.sendWolPacket(computer);
@@ -221,6 +266,83 @@ public class ShortcutTrampoline extends Activity {
         }
     };
 
+    private void startRemoteAppLookup(final ComputerDetails details, final ComputerManagerListener listener) {
+        new Thread() {
+            @Override
+            public void run() {
+                // The PC can answer before it's ready to list its games, so try a few times
+                for (int i = 0; i < 5; i++) {
+                    ComputerManagerService.ComputerManagerBinder binder = managerBinder;
+                    if (binder == null) {
+                        // We've been closed
+                        return;
+                    }
+
+                    try {
+                        NvHTTP http = new NvHTTP(ServerHelper.getCurrentAddressFromComputer(details), details.httpsPort,
+                                binder.getUniqueId(), details.serverCert,
+                                PlatformBinding.getCryptoProvider(ShortcutTrampoline.this),
+                                details.isCaTrustedIdentity());
+                        NvApp found = RemoteLaunch.findApp(http.getAppList(), remoteLaunch.appName);
+                        if (found != null) {
+                            app = found;
+                            listener.notifyComputerUpdated(details);
+                            return;
+                        }
+                    } catch (IOException | XmlPullParserException e) {
+                        e.printStackTrace();
+                    }
+
+                    SystemClock.sleep(2000);
+                }
+
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (blockingLoadSpinner != null) {
+                            blockingLoadSpinner.dismiss();
+                            blockingLoadSpinner = null;
+                        }
+                        Dialog.displayDialog(ShortcutTrampoline.this,
+                                getResources().getString(R.string.conn_error_title),
+                                getResources().getString(R.string.ha_app_not_found, remoteLaunch.appName),
+                                true);
+                    }
+                });
+            }
+        }.start();
+    }
+
+    /** Turns a Home Assistant link into the extras a normal shortcut has. Returns false if the PC isn't known. */
+    private boolean prepareRemoteLaunch() {
+        if (remoteLaunch.reportUrl != null) {
+            StreamReporter.saveReportUrl(this, remoteLaunch.reportUrl);
+        }
+
+        ComputerDetails target;
+        ComputerDatabaseManager dbManager = new ComputerDatabaseManager(this);
+        try {
+            target = remoteLaunch.findComputer(dbManager.getAllComputers());
+        } finally {
+            dbManager.close();
+        }
+        if (target == null) {
+            return false;
+        }
+
+        remoteLaunchDeadline = SystemClock.elapsedRealtime() + RemoteLaunch.HOST_WAIT_MS;
+
+        Intent intent = new Intent(this, ShortcutTrampoline.class);
+        intent.setAction(Intent.ACTION_DEFAULT);
+        intent.putExtra(AppView.UUID_EXTRA, target.uuid);
+        intent.putExtra(AppView.NAME_EXTRA, target.name);
+        setIntent(intent);
+        return true;
+    }
+
     protected boolean validateInput(String uuidString, String appIdString, String nameString) {
         // Validate PC UUID/Name
         if ((uuidString == null || uuidString.isEmpty()) && (nameString == null || nameString.isEmpty())) {
@@ -252,6 +374,15 @@ public class ShortcutTrampoline extends Activity {
         super.onCreate(savedInstanceState);
 
         UiHelper.notifyNewRootView(this);
+
+        remoteLaunch = RemoteLaunch.fromIntent(getIntent());
+        if (remoteLaunch != null && !prepareRemoteLaunch()) {
+            Dialog.displayDialog(ShortcutTrampoline.this,
+                    getResources().getString(R.string.conn_error_title),
+                    getResources().getString(R.string.scut_pc_not_found),
+                    true);
+            return;
+        }
 
         // PC arguments, both are optional, but at least one must be provided
         uuidString = getIntent().getStringExtra(AppView.UUID_EXTRA);

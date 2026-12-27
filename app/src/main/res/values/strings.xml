@@ -303,4 +303,7 @@
     <string name="analogscroll_none">None (both sticks move the mouse)</string>
     <string name="analogscroll_right">Right analog stick</string>
     <string name="analogscroll_left">Left analog stick</string>
+
+    <!-- Home Assistant -->
+    <string name="ha_app_not_found">Couldn\'t find \"%1$s\" in the PC\'s game list</string>
 </resources>

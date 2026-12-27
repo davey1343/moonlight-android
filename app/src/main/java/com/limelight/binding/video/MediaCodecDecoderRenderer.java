@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
+import com.limelight.homeassistant.StreamStats;
 import com.limelight.R;
 import com.limelight.nvstream.av.video.VideoDecoderRenderer;
 import com.limelight.nvstream.jni.MoonBridge;
@@ -102,6 +103,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private long initialExceptionTimestamp;
     private static final int EXCEPTION_REPORT_DELAY_MS = 3000;
 
+    private long activeWindowBytes;
     private VideoStats activeWindowVideoStats;
     private VideoStats lastWindowVideoStats;
     private VideoStats globalVideoStats;
@@ -1422,6 +1424,49 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         return patchedSps;
     }
 
+    private StreamStats createStreamStats() {
+        VideoStats lastTwo = new VideoStats();
+        lastTwo.add(lastWindowVideoStats);
+        lastTwo.add(activeWindowVideoStats);
+
+        StreamStats stats = new StreamStats();
+        stats.width = initialWidth;
+        stats.height = initialHeight;
+        if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
+            stats.format = "H264";
+        } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0) {
+            stats.format = "HEVC";
+        } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0) {
+            stats.format = "AV1";
+        } else {
+            stats.format = "";
+        }
+        if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0) {
+            stats.format += " HDR";
+        }
+
+        stats.fps = lastTwo.getFps().receivedFps;
+        long windowMs = SystemClock.uptimeMillis() - activeWindowVideoStats.measurementStartTimestamp;
+        if (windowMs > 0) {
+            // Bits per millisecond / 1000 = Mbps
+            stats.bitrateMbps = activeWindowBytes * 8 / (float)windowMs / 1000;
+        }
+
+        long rttInfo = MoonBridge.getEstimatedRttInfo();
+        stats.rttMs = (int)(rttInfo >> 32);
+        stats.rttVarianceMs = (int)rttInfo;
+        if (lastTwo.framesWithHostProcessingLatency > 0) {
+            stats.hostMs = (float)lastTwo.totalHostProcessingLatency / 10 / lastTwo.framesWithHostProcessingLatency;
+        }
+        if (lastTwo.totalFramesReceived > 0) {
+            stats.decodeMs = (float)lastTwo.decoderTimeMs / lastTwo.totalFramesReceived;
+        }
+        if (lastTwo.totalFrames > 0) {
+            stats.dropsPct = (float)lastTwo.framesLost / lastTwo.totalFrames * 100;
+        }
+        return stats;
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     public int submitDecodeUnit(byte[] decodeUnitData, int decodeUnitLength, int decodeUnitType,
@@ -1450,6 +1495,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         }
 
         lastFrameNumber = frameNumber;
+        activeWindowBytes += decodeUnitLength;
 
         // Flip stats windows roughly every second
         if (SystemClock.uptimeMillis() >= activeWindowVideoStats.measurementStartTimestamp + 1000) {
@@ -1490,6 +1536,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                 sb.append(context.getString(R.string.perf_overlay_dectime, decodeTimeMs));
                 perfListener.onPerfUpdate(sb.toString());
             }
+
+            if (perfListener.wantsStreamStats()) {
+                perfListener.onStreamStats(createStreamStats());
+            }
+            activeWindowBytes = 0;
 
             globalVideoStats.add(activeWindowVideoStats);
             lastWindowVideoStats.copy(activeWindowVideoStats);
