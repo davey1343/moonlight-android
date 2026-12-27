@@ -136,22 +136,30 @@ public class ControllerTypes {
         }
     }
 
-    /** Better starting settings than 720p. Anything already chosen in the settings is left alone. */
+    /**
+     * Only applied when Home Assistant's choice changes, so anything picked in the settings here is kept until then.
+     */
     private static void applyStreamQuality(Context context, Map<String, String> stream) {
         String resolution = stream.get("resolution");
         String fps = stream.get("fps");
         String bitrate = stream.get("bitrate_kbps");
-        SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
         if (resolution == null || fps == null || bitrate == null ||
                 !resolution.matches("[0-9]{3,4}x[0-9]{3,4}") || !fps.matches("[0-9]{2,3}") ||
-                !bitrate.matches("[0-9]{4,6}") ||
-                !settings.getString("list_resolution", "1280x720").equals("1280x720")) {
+                !bitrate.matches("[0-9]{4,6}")) {
+            return;
+        }
+        String quality = resolution + " " + fps + " " + bitrate;
+        SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
+        if (quality.equals(settings.getString("ha_stream_quality", null))) {
             return;
         }
         settings.edit()
+                .putString("ha_stream_quality", quality)
                 .putString("list_resolution", resolution)
                 .putString("list_fps", fps)
                 .putInt("seekbar_bitrate_kbps", Integer.parseInt(bitrate))
+                // Otherwise the settings page drops frame rates above the screen's own
+                .putBoolean("checkbox_unlock_fps", Integer.parseInt(fps) > 60)
                 .apply();
     }
 
