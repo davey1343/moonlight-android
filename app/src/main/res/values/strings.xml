@@ -308,6 +308,48 @@
     <string name="ha_app_not_found">Couldn\'t find \"%1$s\" in the PC\'s game list</string>
     <string name="ha_playstation">PlayStation</string>
     <string name="ha_playstation_missing">The PlayStation app (Momiji) isn\'t installed on this screen yet</string>
+    <string name="ha_card_menu_hint">In game: L1 + R1 + Create + Options opens the menu and shortcuts</string>
+    <string name="ha_card_switch_hint">Controller not working? Hold Square, then PS, for 3 seconds</string>
+    <string name="ha_card_controller">Setting up the %1$s controller…</string>
+    <string name="ha_card_connecting">Connecting to %1$s…</string>
+    <string name="ha_controller_menu">Controller type (%1$s)</string>
+    <string name="ha_controller_title">Controller for %1$s</string>
+    <string name="ha_controller_default">Default (%1$s)</string>
+    <string name="ha_controller_not_set_up">Vibepollo isn\'t set up on this screen yet, so the controller type can\'t be changed.</string>
+    <string name="ha_controller_failed">Couldn\'t set the controller type, so it may be wrong for this game</string>
+    <string name="ha_controller_save_failed">Couldn\'t save the controller type in Vibepollo</string>
+    <string name="ha_star">Star</string>
+    <string name="ha_unstar">Unstar</string>
+    <string name="ha_mouse_on">Mouse mode on: right stick moves, L2 and R2 click</string>
+    <string name="ha_mouse_off">Mouse mode off</string>
+    <string name="ha_mouse_setting">Virtual mouse</string>
+    <string name="ha_mouse_setting_summary">Press L1 + R3 (right stick click) while streaming to use the right stick as a mouse. L2 and R2 click, and holding L3 scrolls.</string>
+    <string name="ha_performance_bar">Performance bar while streaming</string>
+    <string name="ha_performance_bar_summary">One line of stats at the top of the screen. Turn it on or off while streaming with L1 + L3 (left stick click).</string>
+    <string name="ha_sops_summary">Lets the PC change game settings. Best left off: it held back the bitrate and frame generation.</string>
+    <string name="ha_quit_failed">Couldn\'t close the game on the PC</string>
+    <string name="ha_menu_keyboard">Soft keyboard</string>
+    <string name="ha_menu_mouse">Virtual mouse</string>
+    <string name="ha_menu_pin">Keep stats on screen</string>
+    <string name="ha_menu_unpin">Hide stats</string>
+    <string name="ha_menu_disconnect">Disconnect</string>
+    <string name="ha_menu_quit">Quit game</string>
+    <string name="ha_menu_shutdown">Shut down PC</string>
+    <string name="ha_menu_shutdown_again">Press again to shut down</string>
+    <string name="ha_menu_no_ha">No Home Assistant link</string>
+    <string name="ha_stats_title">Performance</string>
+    <string name="ha_shortcuts_title">Controller shortcuts</string>
+    <string name="ha_shortcuts_note">Xbox pad: LB/RB = L1/R1, View/Menu = Create/Options, LS/RS click = L3/R3, B = Circle</string>
+    <string-array name="ha_shortcuts">
+        <item>Open this menu</item><item>L1 + R1 + Create + Options</item>
+        <item>Performance bar on/off</item><item>L1 + L3</item>
+        <item>Mouse mode on/off</item><item>L1 + R3</item>
+        <item>RivaTuner overlay on/off</item><item>L1 + R1 + Up</item>
+        <item>Back to the game</item><item>Circle</item>
+        <item>Leave, game keeps running</item><item>Disconnect</item>
+        <item>Close the game on the PC</item><item>Quit game</item>
+        <item>Quit and turn the PC off</item><item>Shut down PC (twice)</item>
+    </string-array>
     <string name="ha_reminder_title">Switch your controller to this monitor</string>
     <string name="ha_reminder_step1">Hold Square first</string>
     <string name="ha_reminder_step2">Keep holding it, add PS</string>

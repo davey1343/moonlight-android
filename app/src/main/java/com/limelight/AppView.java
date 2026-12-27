@@ -8,6 +8,8 @@ import java.util.List;
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
 import com.limelight.grid.AppGridAdapter;
+import com.limelight.homeassistant.ControllerType;
+import com.limelight.homeassistant.ControllerTypes;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
@@ -23,6 +25,7 @@ import com.limelight.utils.SpinnerDialog;
 import com.limelight.utils.UiHelper;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -35,6 +38,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.ContextMenu;
+import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
@@ -70,6 +74,8 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
     private final static int VIEW_DETAILS_ID = 5;
     private final static int CREATE_SHORTCUT_ID = 6;
     private final static int HIDE_APP_ID = 7;
+    private final static int CONTROLLER_TYPE_ID = 8;
+    private final static int STAR_ID = 9;
 
     public final static String HIDDEN_APPS_PREF_FILENAME = "HiddenApps";
 
@@ -259,6 +265,13 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
             }
         });
 
+        // Get the latest controller types for the badges
+        ControllerTypes.refresh(this, computer.serverCert, ok -> {
+            if (appGridAdapter != null) {
+                appGridAdapter.notifyDataSetChanged();
+            }
+        });
+
         if (poller == null) {
             poller = managerBinder.createAppListPoller(computer);
         }
@@ -414,6 +427,11 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
             hideAppItem.setChecked(selectedApp.isHidden);
         }
 
+        menu.add(Menu.NONE, CONTROLLER_TYPE_ID, 2, getString(R.string.ha_controller_menu,
+                ControllerTypes.getEffective(this, selectedApp.app.getAppName()).label));
+        menu.add(Menu.NONE, STAR_ID, 3, getString(appGridAdapter.isStarred(selectedApp) ?
+                R.string.ha_unstar : R.string.ha_star));
+
         menu.add(Menu.NONE, VIEW_DETAILS_ID, 4, getResources().getString(R.string.applist_menu_details));
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -445,14 +463,14 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
                 UiHelper.displayQuitConfirmationDialog(this, new Runnable() {
                     @Override
                     public void run() {
-                        ServerHelper.doStart(AppView.this, app.app, computer, managerBinder);
+                        startGame(app);
                     }
                 }, null);
                 return true;
 
             case START_OR_RESUME_ID:
                 // Resume is the same as start for us
-                ServerHelper.doStart(AppView.this, app.app, computer, managerBinder);
+                startGame(app);
                 return true;
 
             case QUIT_ID:
@@ -474,6 +492,14 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
                         });
                     }
                 }, null);
+                return true;
+
+            case CONTROLLER_TYPE_ID:
+                pickControllerType(app, null);
+                return true;
+
+            case STAR_ID:
+                appGridAdapter.toggleStar(app);
                 return true;
 
             case VIEW_DETAILS_ID:
@@ -506,6 +532,49 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
             default:
                 return super.onContextItemSelected(item);
         }
+    }
+
+    /** Starts a game, asking which controller to use the first time it's played */
+    private void startGame(final AppObject app) {
+        if (ControllerTypes.isLoaded() && !ControllerTypes.hasChoice(app.app.getAppName())) {
+            pickControllerType(app, () -> ServerHelper.doStart(AppView.this, app.app, computer, managerBinder));
+        }
+        else {
+            ServerHelper.doStart(AppView.this, app.app, computer, managerBinder);
+        }
+    }
+
+    private void pickControllerType(final AppObject app, final Runnable onPicked) {
+        final ControllerType[] types = ControllerType.values();
+        final String name = app.app.getAppName();
+        ControllerType current = ControllerTypes.get(name);
+        String[] labels = new String[types.length];
+        for (int i = 0; i < types.length; i++) {
+            labels[i] = types[i] == ControllerType.DEFAULT ?
+                    getString(R.string.ha_controller_default, ControllerTypes.getDefault(this).label) : types[i].label;
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.ha_controller_title, name))
+                .setNegativeButton(android.R.string.cancel, null);
+        if (ControllerTypes.isConfigured(this)) {
+            builder.setSingleChoiceItems(labels, current.ordinal(), (dialog, which) -> {
+                dialog.dismiss();
+                ControllerTypes.set(AppView.this, computer.serverCert, name, types[which], ok -> {
+                    if (!ok) {
+                        Toast.makeText(AppView.this, R.string.ha_controller_save_failed, Toast.LENGTH_LONG).show();
+                    }
+                });
+                appGridAdapter.notifyDataSetChanged();
+                if (onPicked != null) {
+                    onPicked.run();
+                }
+            });
+        }
+        else {
+            builder.setMessage(R.string.ha_controller_not_set_up);
+        }
+        builder.show();
     }
 
     private void updateUiWithServerinfo(final ComputerDetails details) {
@@ -627,7 +696,7 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
     }
 
     @Override
-    public void receiveAbsListView(AbsListView listView) {
+    public void receiveAbsListView(final AbsListView listView) {
         listView.setAdapter(appGridAdapter);
         listView.setOnItemClickListener(new OnItemClickListener() {
             @Override
@@ -639,9 +708,20 @@ public class AppView extends Activity implements AdapterFragmentCallbacks {
                 if (lastRunningAppId != 0) {
                     openContextMenu(arg1);
                 } else {
-                    ServerHelper.doStart(AppView.this, app.app, computer, managerBinder);
+                    startGame(app);
                 }
             }
+        });
+        // Options on the controller, or Menu on a remote, picks the controller type like the LG version
+        listView.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode != KeyEvent.KEYCODE_BUTTON_START && keyCode != KeyEvent.KEYCODE_MENU) {
+                return false;
+            }
+            int position = listView.getSelectedItemPosition();
+            if (event.getAction() == KeyEvent.ACTION_UP && position >= 0 && position < appGridAdapter.getCount()) {
+                pickControllerType((AppObject) appGridAdapter.getItem(position), null);
+            }
+            return true;
         });
         UiHelper.applyStatusBarPadding(listView);
         registerForContextMenu(listView);

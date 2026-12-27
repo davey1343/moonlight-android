@@ -42,6 +42,7 @@ import com.limelight.binding.input.driver.UsbDriverListener;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.ControllerPacket;
+import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -59,7 +60,17 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     private static final int MAXIMUM_BUMPER_UP_DELAY_MS = 100;
 
-    private static final int START_DOWN_TIME_MOUSE_MODE_MS = 750;
+    private static final int MOUSE_MODE_PERIOD_MS = 10;
+
+    // The same shortcuts as the LG version. They act when every button has been let go.
+    private static final int SHORTCUT_MENU = ControllerPacket.BACK_FLAG | ControllerPacket.PLAY_FLAG |
+            ControllerPacket.LB_FLAG | ControllerPacket.RB_FLAG;
+    private static final int SHORTCUT_PERFORMANCE_BAR = ControllerPacket.LB_FLAG | ControllerPacket.LS_CLK_FLAG;
+    private static final int SHORTCUT_MOUSE_MODE = ControllerPacket.LB_FLAG | ControllerPacket.RS_CLK_FLAG;
+    private static final int SHORTCUT_RIVATUNER = ControllerPacket.LB_FLAG | ControllerPacket.RB_FLAG |
+            ControllerPacket.UP_FLAG;
+    private static final int DPAD_FLAGS = ControllerPacket.UP_FLAG | ControllerPacket.DOWN_FLAG |
+            ControllerPacket.LEFT_FLAG | ControllerPacket.RIGHT_FLAG;
 
     private static final int MINIMUM_BUTTON_DOWN_TIME_MS = 25;
 
@@ -1261,52 +1272,14 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
 
         if (originalContext.mouseEmulationActive) {
-            int changedMask = inputMap ^  originalContext.mouseEmulationLastInputMap;
-
-            boolean aDown = (inputMap & ControllerPacket.A_FLAG) != 0;
-            boolean bDown = (inputMap & ControllerPacket.B_FLAG) != 0;
-
-            originalContext.mouseEmulationLastInputMap = inputMap;
-
-            if ((changedMask & ControllerPacket.A_FLAG) != 0) {
-                if (aDown) {
-                    conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
-                }
-                else {
-                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
-                }
-            }
-            if ((changedMask & ControllerPacket.B_FLAG) != 0) {
-                if (bDown) {
-                    conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
-                }
-                else {
-                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
-                }
-            }
-            if ((changedMask & ControllerPacket.UP_FLAG) != 0) {
-                if ((inputMap & ControllerPacket.UP_FLAG) != 0) {
-                    conn.sendMouseScroll((byte) 1);
-                }
-            }
-            if ((changedMask & ControllerPacket.DOWN_FLAG) != 0) {
-                if ((inputMap & ControllerPacket.DOWN_FLAG) != 0) {
-                    conn.sendMouseScroll((byte) -1);
-                }
-            }
-            if ((changedMask & ControllerPacket.RIGHT_FLAG) != 0) {
-                if ((inputMap & ControllerPacket.RIGHT_FLAG) != 0) {
-                    conn.sendMouseHScroll((byte) 1);
-                }
-            }
-            if ((changedMask & ControllerPacket.LEFT_FLAG) != 0) {
-                if ((inputMap & ControllerPacket.LEFT_FLAG) != 0) {
-                    conn.sendMouseHScroll((byte) -1);
-                }
-            }
+            // Same as the LG version: the right stick and triggers are the mouse, and the rest still goes to the game
+            originalContext.updateMouseButtons(leftTrigger, rightTrigger);
 
             conn.sendControllerInput(controllerNumber, getActiveControllerMask(),
-                    (short)0, (byte)0, (byte)0, (short)0, (short)0, (short)0, (short)0);
+                    inputMap & ~ControllerPacket.LS_CLK_FLAG,
+                    (byte)0, (byte)0,
+                    leftStickX, leftStickY,
+                    (short)0, (short)0);
         }
         else {
             conn.sendControllerInput(controllerNumber, getActiveControllerMask(),
@@ -1666,6 +1639,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
 
         sendControllerInputPacket(context);
+        checkShortcuts(context);
     }
 
     // Normalize the given raw float value into a 0.0-1.0f range
@@ -1859,19 +1833,13 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         return vector;
     }
 
-    private void sendEmulatedMouseMove(short x, short y) {
-        Vector2d vector = convertRawStickAxisToPixelMovement(x, y);
-        if (vector.getMagnitude() >= 1) {
-            conn.sendMouseMove((short)vector.getX(), (short)-vector.getY());
+    // Same speed curve as the LG version, in pixels per MOUSE_MODE_PERIOD_MS
+    private static float mouseModeSpeed(short axis) {
+        int magnitude = Math.abs((int)axis);
+        if (magnitude < 4096) {
+            return 0;
         }
-    }
-
-    private void sendEmulatedMouseScroll(short x, short y) {
-        Vector2d vector = convertRawStickAxisToPixelMovement(x, y);
-        if (vector.getMagnitude() >= 1) {
-            conn.sendMouseHighResScroll((short)vector.getY());
-            conn.sendMouseHighResHScroll((short)vector.getX());
-        }
+        return (float)(Math.sqrt(magnitude - 4096) / 28 * MOUSE_MODE_PERIOD_MS / 5) * Math.signum(axis);
     }
 
     @TargetApi(31)
@@ -2323,6 +2291,103 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
     }
 
+    private static int getButtonFlag(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_START:
+            case KeyEvent.KEYCODE_MENU:
+                return ControllerPacket.PLAY_FLAG;
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_BUTTON_SELECT:
+                return ControllerPacket.BACK_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+                return ControllerPacket.LB_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+                return ControllerPacket.RB_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL:
+                return ControllerPacket.LS_CLK_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR:
+                return ControllerPacket.RS_CLK_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_A:
+                return ControllerPacket.A_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                return ControllerPacket.B_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_X:
+                return ControllerPacket.X_FLAG;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                return ControllerPacket.Y_FLAG;
+            default:
+                return 0;
+        }
+    }
+
+    private void checkShortcuts(GenericControllerContext context) {
+        int held = context.heldButtons | (context.inputMap & DPAD_FLAGS);
+        if (held == SHORTCUT_MENU || held == SHORTCUT_PERFORMANCE_BAR || held == SHORTCUT_RIVATUNER ||
+                (held == SHORTCUT_MOUSE_MODE && prefConfig.mouseEmulation)) {
+            context.pendingShortcut = held;
+        }
+        else if (held == 0 && context.pendingShortcut != 0) {
+            int shortcut = context.pendingShortcut;
+            context.pendingShortcut = 0;
+
+            if (shortcut == SHORTCUT_MENU) {
+                gestures.openStreamMenu();
+            }
+            else if (shortcut == SHORTCUT_PERFORMANCE_BAR) {
+                gestures.togglePerformanceBar();
+            }
+            else if (shortcut == SHORTCUT_MOUSE_MODE) {
+                context.toggleMouseEmulation();
+            }
+            else {
+                sendCtrlF1();
+            }
+        }
+    }
+
+    // Shows or hides the RivaTuner overlay on the PC
+    private void sendCtrlF1() {
+        final short ctrl = (short)0x80A2;
+        final short f1 = (short)0x8070;
+        conn.sendKeyboardInput(ctrl, KeyboardPacket.KEY_DOWN, KeyboardPacket.MODIFIER_CTRL, (byte)0);
+        conn.sendKeyboardInput(f1, KeyboardPacket.KEY_DOWN, KeyboardPacket.MODIFIER_CTRL, (byte)0);
+        mainThreadHandler.postDelayed(() -> {
+            conn.sendKeyboardInput(f1, KeyboardPacket.KEY_UP, KeyboardPacket.MODIFIER_CTRL, (byte)0);
+            conn.sendKeyboardInput(ctrl, KeyboardPacket.KEY_UP, (byte)0, (byte)0);
+        }, 60);
+    }
+
+    /** Turns mouse mode on or off from the menu */
+    public void toggleMouseMode() {
+        for (int i = 0; i < inputDeviceContexts.size(); i++) {
+            InputDeviceContext context = inputDeviceContexts.valueAt(i);
+            if (context.assignedControllerNumber) {
+                context.toggleMouseEmulation();
+                return;
+            }
+        }
+    }
+
+    /** Lets go of everything, as we won't hear about it while something else is on top of the stream */
+    public void releaseAllInputs() {
+        if (stopped) {
+            return;
+        }
+        for (int i = 0; i < inputDeviceContexts.size(); i++) {
+            InputDeviceContext context = inputDeviceContexts.valueAt(i);
+            context.heldButtons = 0;
+            context.pendingShortcut = 0;
+            context.emulatingButtonFlags = 0;
+            context.inputMap = 0;
+            context.leftTrigger = context.rightTrigger = 0;
+            context.leftStickX = context.leftStickY = 0;
+            context.rightStickX = context.rightStickY = 0;
+            if (context.assignedControllerNumber) {
+                sendControllerInputPacket(context);
+            }
+        }
+    }
+
     public boolean handleButtonUp(KeyEvent event) {
         InputDeviceContext context = getContextForEvent(event);
         if (context == null) {
@@ -2364,14 +2429,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             break;
         case KeyEvent.KEYCODE_BUTTON_START:
         case KeyEvent.KEYCODE_MENU:
-            // Sometimes we'll get a spurious key up event on controller disconnect.
-            // Make sure it's real by checking that the key is actually down before taking
-            // any action.
-            if ((context.inputMap & ControllerPacket.PLAY_FLAG) != 0 &&
-                    event.getEventTime() - context.startDownTime > ControllerHandler.START_DOWN_TIME_MOUSE_MODE_MS &&
-                    prefConfig.mouseEmulation) {
-                context.toggleMouseEmulation();
-            }
             context.inputMap &= ~ControllerPacket.PLAY_FLAG;
             break;
         case KeyEvent.KEYCODE_BACK:
@@ -2552,10 +2609,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
         sendControllerInputPacket(context);
 
-        if (context.pendingExit && context.inputMap == 0) {
-            // All buttons from the quit combo are lifted. Finish the activity now.
-            activityContext.finish();
-        }
+        context.heldButtons &= ~getButtonFlag(keyCode);
+        checkShortcuts(context);
 
         return true;
     }
@@ -2722,12 +2777,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             return false;
         }
 
-        // Start+Back+LB+RB is the quit combo
-        if (context.inputMap == (ControllerPacket.BACK_FLAG | ControllerPacket.PLAY_FLAG |
-                                 ControllerPacket.LB_FLAG | ControllerPacket.RB_FLAG)) {
-            // Wait for the combo to lift and then finish the activity
-            context.pendingExit = true;
-        }
+        context.heldButtons |= getButtonFlag(keyCode);
 
         // Start+LB acts like select for controllers with one button
         if (!context.hasSelect) {
@@ -2782,6 +2832,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         // sends us events that claim to be repeats but they're from different
         // devices, so we just send them all and deal with some duplicates.
         sendControllerInputPacket(context);
+        checkShortcuts(context);
         return true;
     }
 
@@ -2887,8 +2938,57 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public short leftStickY = 0x0000;
 
         public boolean mouseEmulationActive;
-        public int mouseEmulationLastInputMap;
-        public final int mouseEmulationReportPeriod = 50;
+
+        // Every button that's really held, for the shortcuts. inputMap can differ, as some presses get translated.
+        public int heldButtons;
+        public int pendingShortcut;
+
+        private boolean mouseLeftDown, mouseRightDown;
+        private float mouseRemainderX, mouseRemainderY, scrollRemainder;
+
+        void updateMouseButtons(byte left, byte right) {
+            boolean leftDown = (left & 0xFF) > 64;
+            boolean rightDown = (right & 0xFF) > 64;
+            if (leftDown != mouseLeftDown) {
+                mouseLeftDown = leftDown;
+                if (leftDown) {
+                    conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+                }
+                else {
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+                }
+            }
+            if (rightDown != mouseRightDown) {
+                mouseRightDown = rightDown;
+                if (rightDown) {
+                    conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                }
+                else {
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                }
+            }
+        }
+
+        private void sendMouseModeMove(short x, short y) {
+            mouseRemainderX += mouseModeSpeed(x);
+            mouseRemainderY -= mouseModeSpeed(y);
+            short moveX = (short)mouseRemainderX;
+            short moveY = (short)mouseRemainderY;
+            mouseRemainderX -= moveX;
+            mouseRemainderY -= moveY;
+            if (moveX != 0 || moveY != 0) {
+                conn.sendMouseMove(moveX, moveY);
+            }
+        }
+
+        private void sendMouseModeScroll(short y) {
+            scrollRemainder += mouseModeSpeed(y);
+            short scroll = (short)scrollRemainder;
+            scrollRemainder -= scroll;
+            if (scroll != 0) {
+                conn.sendMouseHighResScroll(scroll);
+            }
+        }
 
         public final Runnable mouseEmulationRunnable = new Runnable() {
             @Override
@@ -2897,32 +2997,30 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                     return;
                 }
 
-                // Send mouse events from analog sticks
-                if (prefConfig.analogStickForScrolling == PreferenceConfiguration.AnalogStickForScrolling.RIGHT) {
-                    sendEmulatedMouseMove(leftStickX, leftStickY);
-                    sendEmulatedMouseScroll(rightStickX, rightStickY);
-                }
-                else if (prefConfig.analogStickForScrolling == PreferenceConfiguration.AnalogStickForScrolling.LEFT) {
-                    sendEmulatedMouseMove(rightStickX, rightStickY);
-                    sendEmulatedMouseScroll(leftStickX, leftStickY);
+                // Holding the left stick click scrolls instead of moving
+                if ((inputMap & ControllerPacket.LS_CLK_FLAG) != 0) {
+                    sendMouseModeScroll(rightStickY);
                 }
                 else {
-                    sendEmulatedMouseMove(leftStickX, leftStickY);
-                    sendEmulatedMouseMove(rightStickX, rightStickY);
+                    sendMouseModeMove(rightStickX, rightStickY);
                 }
 
                 // Requeue the callback
-                mainThreadHandler.postDelayed(this, mouseEmulationReportPeriod);
+                mainThreadHandler.postDelayed(this, MOUSE_MODE_PERIOD_MS);
             }
         };
 
         public void toggleMouseEmulation() {
             mainThreadHandler.removeCallbacks(mouseEmulationRunnable);
             mouseEmulationActive = !mouseEmulationActive;
-            Toast.makeText(activityContext, "Mouse emulation is: " + (mouseEmulationActive ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(activityContext, mouseEmulationActive ? R.string.ha_mouse_on : R.string.ha_mouse_off, Toast.LENGTH_SHORT).show();
 
-            if (mouseEmulationActive) {
-                mainThreadHandler.postDelayed(mouseEmulationRunnable, mouseEmulationReportPeriod);
+            if (!mouseEmulationActive) {
+                // Let go of anything that was being clicked
+                updateMouseButtons((byte)0, (byte)0);
+            }
+            else {
+                mainThreadHandler.postDelayed(mouseEmulationRunnable, MOUSE_MODE_PERIOD_MS);
             }
         }
 
@@ -2986,7 +3084,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public boolean searchIsMode;
         public boolean ignoreBack;
         public boolean hasJoystickAxes;
-        public boolean pendingExit;
         public boolean isDualShockStandaloneTouchpad;
 
         public int emulatingButtonFlags = 0;

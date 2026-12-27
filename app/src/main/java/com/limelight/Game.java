@@ -17,6 +17,11 @@ import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PerfOverlayListener;
+import com.limelight.grid.assets.DiskAssetLoader;
+import com.limelight.homeassistant.ControllerTypes;
+import com.limelight.homeassistant.LaunchCard;
+import com.limelight.homeassistant.PerformanceBar;
+import com.limelight.homeassistant.StreamMenu;
 import com.limelight.homeassistant.StreamReporter;
 import com.limelight.homeassistant.StreamStats;
 import com.limelight.nvstream.NvConnection;
@@ -61,6 +66,12 @@ import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import java.io.IOException;
+import org.xmlpull.v1.XmlPullParserException;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.preference.PreferenceManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.util.Rational;
@@ -94,7 +105,7 @@ import java.util.Locale;
 public class Game extends Activity implements SurfaceHolder.Callback,
         OnGenericMotionListener, OnTouchListener, NvConnectionListener, EvdevListener,
         OnSystemUiVisibilityChangeListener, GameGestures, StreamView.InputCallbacks,
-        PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener {
+        PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener, StreamMenu.Actions {
     private int lastButtonState = 0;
 
     // Only 2 touches are supported
@@ -120,7 +131,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private SharedPreferences tombstonePrefs;
 
     private NvConnection conn;
-    private SpinnerDialog spinner;
+    private LaunchCard launchCard;
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
     private boolean connected = false;
@@ -131,6 +142,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private String pcName;
     private String appName;
     private volatile StreamReporter streamReporter;
+    private X509Certificate serverCert;
+
+    private PerformanceBar performanceBar;
+    private boolean performanceBarWanted;
+    private StreamMenu.StatsPanel pinnedStats;
+    private volatile boolean statsPinned;
+    private volatile StreamMenu streamMenu;
     private NvApp app;
     private float desiredRefreshRate;
 
@@ -215,10 +233,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         // Inflate the content
         setContentView(R.layout.activity_game);
-
-        // Start the spinner
-        spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
-                getResources().getString(R.string.conn_establishing_msg), true);
 
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
@@ -317,6 +331,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         streamReporter = new StreamReporter(this, pcName, appName);
 
+        FrameLayout streamLayout = (FrameLayout)streamView.getParent();
+        performanceBar = new PerformanceBar(this, streamLayout);
+        performanceBarWanted = PreferenceManager.getDefaultSharedPreferences(this).getBoolean("checkbox_performance_bar", false);
+        streamReporter.setHud(performanceBarWanted);
+        pinnedStats = new StreamMenu.StatsPanel(this);
+        pinnedStats.view.setVisibility(View.GONE);
+        FrameLayout.LayoutParams pinnedParams = new FrameLayout.LayoutParams(
+                (int)(310 * getResources().getDisplayMetrics().density),
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+        pinnedParams.topMargin = pinnedParams.rightMargin = (int)(16 * getResources().getDisplayMetrics().density);
+        streamLayout.addView(pinnedStats.view, pinnedParams);
+
         String host = Game.this.getIntent().getStringExtra(EXTRA_HOST);
         int port = Game.this.getIntent().getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT);
         int httpsPort = Game.this.getIntent().getIntExtra(EXTRA_HTTPS_PORT, 0); // 0 is treated as unknown
@@ -328,7 +354,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         app = new NvApp(appName != null ? appName : "app", appId, appSupportsHdr);
 
-        X509Certificate serverCert = null;
+        if (appId != StreamConfiguration.INVALID_APP_ID) {
+            launchCard = new LaunchCard(this, appName, ControllerTypes.getEffective(this, appName),
+                    new DiskAssetLoader(this).getFile(getIntent().getStringExtra(EXTRA_PC_UUID), appId));
+            launchCard.setMessage(getString(R.string.ha_card_controller,
+                    ControllerTypes.getEffective(this, appName).label));
+        }
+
+        serverCert = null;
         try {
             if (derCertData != null) {
                 serverCert = (X509Certificate) CertificateFactory.getInstance("X.509")
@@ -528,9 +561,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
 
         if (!decoderRenderer.isAvcSupported()) {
-            if (spinner != null) {
-                spinner.dismiss();
-                spinner = null;
+            if (launchCard != null) {
+                launchCard.dismiss();
+                launchCard = null;
             }
 
             // If we can't find an AVC decoder, we can't proceed
@@ -777,6 +810,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // With Android native pointer capture, capture is lost when focus is lost,
         // so it must be requested again when focus is regained.
         inputCaptureProvider.onWindowFocusChanged(hasFocus);
+
+        if (!hasFocus && controllerHandler != null && connected) {
+            controllerHandler.releaseAllInputs();
+        }
     }
 
     private boolean isRefreshRateEqualMatch(float refreshRate) {
@@ -1111,6 +1148,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     protected void onStop() {
         super.onStop();
 
+        if (launchCard != null) {
+            launchCard.dismiss();
+            launchCard = null;
+        }
+        if (streamMenu != null) {
+            streamMenu.dismiss();
+        }
         SpinnerDialog.closeDialogs(this);
         Dialog.closeDialogs();
 
@@ -1385,6 +1429,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return true;
         }
 
+        // Back on the TV remote opens the menu rather than leaving the game by accident
+        if (connected && event.getKeyCode() == KeyEvent.KEYCODE_BACK &&
+                !ControllerHandler.isGameControllerDevice(event.getDevice())) {
+            return true;
+        }
+
         boolean handled = false;
 
         if (ControllerHandler.isGameControllerDevice(event.getDevice())) {
@@ -1470,6 +1520,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             return true;
         }
 
+        // Back on the TV remote opens the menu rather than leaving the game by accident
+        if (connected && event.getKeyCode() == KeyEvent.KEYCODE_BACK &&
+                !ControllerHandler.isGameControllerDevice(event.getDevice())) {
+            openStreamMenu();
+            return true;
+        }
+
         boolean handled = false;
         if (ControllerHandler.isGameControllerDevice(event.getDevice())) {
             // Always try the controller handler first, unless it's an alphanumeric keyboard device.
@@ -1535,6 +1592,83 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         else {
             return null;
         }
+    }
+
+    @Override
+    public void togglePerformanceBar() {
+        performanceBarWanted = !performanceBar.isEnabled();
+        performanceBar.setEnabled(performanceBarWanted);
+        streamReporter.setHud(performanceBarWanted);
+    }
+
+    @Override
+    public void openStreamMenu() {
+        if (!connected || streamMenu != null || isFinishing()) {
+            return;
+        }
+        pinnedStats.view.setVisibility(View.GONE);
+        streamMenu = new StreamMenu(this, this, statsPinned, () -> {
+            streamMenu = null;
+            pinnedStats.view.setVisibility(statsPinned ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    @Override
+    public void openKeyboard() {
+        // The menu has to finish closing before the keyboard can open
+        new Handler().postDelayed(this::toggleKeyboard, 300);
+    }
+
+    @Override
+    public void toggleMouseMode() {
+        controllerHandler.toggleMouseMode();
+    }
+
+    @Override
+    public void setStatsPinned(boolean pinned) {
+        statsPinned = pinned;
+    }
+
+    @Override
+    public void disconnect() {
+        // The game keeps running on the PC
+        finish();
+    }
+
+    @Override
+    public void quitGame() {
+        final Context context = getApplicationContext();
+        final Intent intent = getIntent();
+        final X509Certificate cert = serverCert;
+
+        // Leave the stream first, so closing the game isn't reported as a lost connection
+        displayedFailureDialog = true;
+        finish();
+
+        new Thread(() -> {
+            SystemClock.sleep(1000);
+            try {
+                new NvHTTP(new ComputerDetails.AddressTuple(intent.getStringExtra(EXTRA_HOST),
+                        intent.getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT)),
+                        intent.getIntExtra(EXTRA_HTTPS_PORT, 0), intent.getStringExtra(EXTRA_UNIQUEID), cert,
+                        PlatformBinding.getCryptoProvider(context),
+                        intent.getBooleanExtra(EXTRA_PREFER_HTTPS, false)).quitApp();
+            } catch (IOException | XmlPullParserException e) {
+                LimeLog.warning("Couldn't quit the game: " + e.getMessage());
+                new Handler(Looper.getMainLooper()).post(() ->
+                        Toast.makeText(context, R.string.ha_quit_failed, Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    @Override
+    public boolean shutDownPc() {
+        if (!streamReporter.requestPcShutdown()) {
+            return false;
+        }
+        // Home Assistant waits a few seconds for the game to close before turning the PC off
+        quitGame();
+        return true;
     }
 
     @Override
@@ -2254,8 +2388,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.setMessage(getResources().getString(R.string.conn_starting) + " " + stage);
+                if (launchCard != null) {
+                    launchCard.setMessage(getString(R.string.ha_card_connecting, pcName != null ? pcName : "your PC"));
                 }
             }
         });
@@ -2298,9 +2432,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.dismiss();
-                    spinner = null;
+                if (launchCard != null) {
+                    launchCard.dismiss();
+                    launchCard = null;
                 }
 
                 if (!displayedFailureDialog) {
@@ -2447,9 +2581,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.dismiss();
-                    spinner = null;
+                // If they backed out while it was connecting, nothing else would end the stream
+                if (isFinishing() || isDestroyed()) {
+                    new Thread(conn::stop).start();
+                    return;
+                }
+
+                if (launchCard != null) {
+                    launchCard.dismiss();
+                    launchCard = null;
                 }
 
                 connected = true;
@@ -2461,6 +2601,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
 
                 streamReporter.streamStarted();
+                performanceBar.setEnabled(performanceBarWanted);
+                LaunchCard.showPill(Game.this, (FrameLayout)streamView.getParent(),
+                        ControllerTypes.getEffective(Game.this, appName));
 
                 updatePipAutoEnter();
 
@@ -2552,7 +2695,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     @Override
-    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+    public void surfaceChanged(final SurfaceHolder holder, int format, int width, int height) {
         if (!surfaceCreated) {
             throw new IllegalStateException("Surface changed before creation!");
         }
@@ -2564,8 +2707,20 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             UiHelper.notifyStreamConnecting(Game.this);
 
             decoderRenderer.setRenderTarget(holder);
-            conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
-                    decoderRenderer, Game.this);
+
+            // Tell Vibepollo which controller this game needs first, as it's applied when the stream starts.
+            // If that fails we start anyway, with whichever type it was last set to.
+            ControllerTypes.apply(this, serverCert, appName, ok -> {
+                if (!ok && ControllerTypes.isConfigured(Game.this)) {
+                    Toast.makeText(Game.this, R.string.ha_controller_failed, Toast.LENGTH_LONG).show();
+                }
+
+                // They may have backed out while we were waiting
+                if (!isFinishing() && !isDestroyed() && surfaceCreated && holder.getSurface().isValid()) {
+                    conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
+                            decoderRenderer, Game.this);
+                }
+            });
         }
     }
 
@@ -2721,12 +2876,21 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean wantsStreamStats() {
-        return streamReporter.isActive();
+        return streamReporter.isActive() || performanceBar.isEnabled() || streamMenu != null || statsPinned;
     }
 
     @Override
-    public void onStreamStats(StreamStats stats) {
+    public void onStreamStats(final StreamStats stats) {
         streamReporter.pushStats(stats);
+        runOnUiThread(() -> {
+            performanceBar.update(stats);
+            if (statsPinned) {
+                pinnedStats.update(stats);
+            }
+            if (streamMenu != null) {
+                streamMenu.updateStats(stats);
+            }
+        });
     }
 
     @Override

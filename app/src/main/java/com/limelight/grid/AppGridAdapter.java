@@ -1,6 +1,7 @@
 package com.limelight.grid;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.BitmapFactory;
 import android.view.View;
 import android.widget.ImageView;
@@ -14,6 +15,8 @@ import com.limelight.grid.assets.CachedAppAssetLoader;
 import com.limelight.grid.assets.DiskAssetLoader;
 import com.limelight.grid.assets.MemoryAssetLoader;
 import com.limelight.grid.assets.NetworkAssetLoader;
+import com.limelight.homeassistant.ControllerType;
+import com.limelight.homeassistant.ControllerTypes;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.preferences.PreferenceConfiguration;
 
@@ -35,6 +38,8 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
     private final boolean showHiddenApps;
 
     private CachedAppAssetLoader loader;
+    private final SharedPreferences starPrefs;
+    private final Set<String> starred;
     private Set<Integer> hiddenAppIds = new HashSet<>();
     private ArrayList<AppView.AppObject> allApps = new ArrayList<>();
 
@@ -44,6 +49,8 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         this.computer = computer;
         this.uniqueId = uniqueId;
         this.showHiddenApps = showHiddenApps;
+        this.starPrefs = context.getSharedPreferences("StarredGames", Context.MODE_PRIVATE);
+        this.starred = new HashSet<>(starPrefs.getStringSet(computer.uuid, new HashSet<String>()));
 
         updateLayoutWithPreferences(context, prefs);
     }
@@ -121,10 +128,29 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         loader.freeCacheMemory();
     }
 
-    private static void sortList(List<AppView.AppObject> list) {
+    public boolean isStarred(AppView.AppObject app) {
+        return starred.contains(app.app.getAppName());
+    }
+
+    /** Starred games come first */
+    public void toggleStar(AppView.AppObject app) {
+        String name = app.app.getAppName();
+        if (!starred.remove(name)) {
+            starred.add(name);
+        }
+        starPrefs.edit().putStringSet(computer.uuid, new HashSet<>(starred)).apply();
+        sortList(allApps);
+        sortList(itemList);
+        notifyDataSetChanged();
+    }
+
+    private void sortList(List<AppView.AppObject> list) {
         Collections.sort(list, new Comparator<AppView.AppObject>() {
             @Override
             public int compare(AppView.AppObject lhs, AppView.AppObject rhs) {
+                if (isStarred(lhs) != isStarred(rhs)) {
+                    return isStarred(lhs) ? -1 : 1;
+                }
                 return lhs.app.getAppName().toLowerCase().compareTo(rhs.app.getAppName().toLowerCase());
             }
         });
@@ -173,6 +199,15 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         else {
             overlayView.setVisibility(View.GONE);
         }
+
+        // Badge for games with their own controller type, like the LG version
+        ImageView badge = parentView.findViewById(R.id.grid_badge);
+        ControllerType type = ControllerTypes.get(obj.app.getAppName());
+        badge.setVisibility(type != ControllerType.DEFAULT ? View.VISIBLE : View.GONE);
+        if (type != ControllerType.DEFAULT) {
+            badge.setImageResource(type.badge);
+        }
+        parentView.findViewById(R.id.grid_star).setVisibility(isStarred(obj) ? View.VISIBLE : View.GONE);
 
         if (obj.isHidden) {
             parentView.setAlpha(0.40f);

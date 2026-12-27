@@ -2,9 +2,11 @@ package com.limelight.homeassistant;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.preference.PreferenceManager;
 
 import com.limelight.AppView;
 import com.limelight.PcView;
@@ -17,6 +19,13 @@ public class HomeAssistantApplication extends Application implements Application
     public void onCreate() {
         super.onCreate();
         registerActivityLifecycleCallbacks(this);
+
+        // Moonlight turns this on by default, but it held back the bitrate and frame generation on this PC.
+        // Only done once, so it can still be turned back on in the settings.
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        if (!prefs.getBoolean("ha_sops_turned_off", false)) {
+            prefs.edit().putBoolean("checkbox_enable_sops", false).putBoolean("ha_sops_turned_off", true).apply();
+        }
     }
 
     @Override

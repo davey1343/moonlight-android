@@ -43,6 +43,7 @@ public class StreamReporter {
 
     private volatile boolean streaming;
     private volatile long lastStatsMs;
+    private volatile boolean hud;
 
     public StreamReporter(Context context, String host, String app) {
         this.url = prefs(context).getString(REPORT_URL_PREF, null);
@@ -101,6 +102,20 @@ public class StreamReporter {
         return streaming && url != null;
     }
 
+    /** Whether the performance bar is showing, so Home Assistant's switch matches */
+    public void setHud(boolean hud) {
+        this.hud = hud;
+    }
+
+    /** Asks Home Assistant to shut the PC down. Returns false if there's no link to it. */
+    public boolean requestPcShutdown() {
+        if (url == null) {
+            return false;
+        }
+        send("pc_shutdown", null, null);
+        return true;
+    }
+
     public void streamStarted() {
         streaming = true;
         lastStatsMs = 0;
@@ -144,7 +159,7 @@ public class StreamReporter {
             json.put("host", host);
             json.put("app", app);
             json.put("client", "android");
-            json.put("hud", false);
+            json.put("hud", hud);
             if (reason != null) {
                 json.put("reason", reason);
             }

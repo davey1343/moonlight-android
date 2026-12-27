@@ -37,6 +37,11 @@
             android:summary="@string/summary_frame_pacing"
             android:defaultValue="latency" />
         <CheckBoxPreference
+            android:key="checkbox_performance_bar"
+            android:title="@string/ha_performance_bar"
+            android:summary="@string/ha_performance_bar_summary"
+            android:defaultValue="false" />
+        <CheckBoxPreference
             android:key="checkbox_stretch_video"
             android:title="@string/title_checkbox_stretch_video"
             android:defaultValue="false" />
@@ -82,17 +87,9 @@
             android:defaultValue="false" />
         <CheckBoxPreference
             android:key="checkbox_mouse_emulation"
-            android:title="@string/title_checkbox_mouse_emulation"
-            android:summary="@string/summary_checkbox_mouse_emulation"
+            android:title="@string/ha_mouse_setting"
+            android:summary="@string/ha_mouse_setting_summary"
             android:defaultValue="true" />
-        <ListPreference
-            android:key="analog_scrolling"
-            android:dependency="checkbox_mouse_emulation"
-            android:title="@string/title_analog_scrolling"
-            android:summary="@string/summary_analog_scrolling"
-            android:entries="@array/analog_scrolling_names"
-            android:entryValues="@array/analog_scrolling_values"
-            android:defaultValue="right" />
         <CheckBoxPreference
             android:key="checkbox_vibrate_fallback"
             android:title="@string/title_checkbox_vibrate_fallback"
@@ -197,8 +194,8 @@
         <CheckBoxPreference
             android:key="checkbox_enable_sops"
             android:title="@string/title_checkbox_enable_sops"
-            android:summary="@string/summary_checkbox_enable_sops"
-            android:defaultValue="true" />
+            android:summary="@string/ha_sops_summary"
+            android:defaultValue="false" />
         <CheckBoxPreference
             android:key="checkbox_host_audio"
             android:title="@string/title_checkbox_host_audio"
