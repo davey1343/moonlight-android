@@ -26,6 +26,9 @@ public class HomeAssistantApplication extends Application implements Application
         if (!prefs.getBoolean("ha_sops_turned_off", false)) {
             prefs.edit().putBoolean("checkbox_enable_sops", false).putBoolean("ha_sops_turned_off", true).apply();
         }
+
+        // Also makes the folder that Home Assistant puts the settings in
+        ControllerTypes.importConfigInBackground(this);
     }
 
     @Override

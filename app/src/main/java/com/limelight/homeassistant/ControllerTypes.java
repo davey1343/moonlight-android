@@ -45,7 +45,7 @@ import okhttp3.Response;
  * "gamepad" setting, which Vibepollo applies when the stream starts.
  *
  * The address and API token come from the same vibepollo.ini the TVs use. It's copied into this app's
- * external files folder over ADB, then moved into private storage and deleted the next time the app needs it.
+ * external files folder over ADB, then moved into private storage and deleted the next time the app is opened.
  */
 public class ControllerTypes {
     public interface Callback {
@@ -115,6 +115,11 @@ public class ControllerTypes {
         if (!file.delete()) {
             LimeLog.warning("Couldn't delete vibepollo.ini after reading it");
         }
+    }
+
+    static void importConfigInBackground(Context context) {
+        final Context appContext = context.getApplicationContext();
+        executor.execute(() -> importConfig(appContext));
     }
 
     public static boolean isConfigured(Context context) {
