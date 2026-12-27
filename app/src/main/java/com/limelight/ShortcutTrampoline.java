@@ -13,6 +13,7 @@ import com.limelight.binding.PlatformBinding;
 import com.limelight.computers.ComputerDatabaseManager;
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
+import com.limelight.homeassistant.ControllerReminder;
 import com.limelight.homeassistant.RemoteLaunch;
 import com.limelight.homeassistant.StreamReporter;
 import com.limelight.nvstream.http.ComputerDetails;
@@ -42,7 +43,13 @@ public class ShortcutTrampoline extends Activity {
     private RemoteLaunch remoteLaunch;
     private long remoteLaunchDeadline;
     private final AtomicBoolean remoteAppLookupStarted = new AtomicBoolean();
-    private final AtomicBoolean remoteLaunchHandled = new AtomicBoolean();
+    private final AtomicBoolean launchHandled = new AtomicBoolean();
+
+    // Holds the launch until the controller reminder is dismissed
+    private final Object reminderLock = new Object();
+    private ControllerReminder reminder;
+    private boolean reminderDone;
+    private Runnable heldLaunch;
 
     private ArrayList<Intent> intentStack = new ArrayList<>();
 
@@ -128,12 +135,6 @@ public class ShortcutTrampoline extends Activity {
                                 return;
                             }
 
-                            // The app lookup and the poller can both get here, but we must only launch once
-                            if (remoteLaunch != null && details.state != ComputerDetails.State.UNKNOWN &&
-                                    !remoteLaunchHandled.compareAndSet(false, true)) {
-                                return;
-                            }
-
                             // Try to wake the target PC if it's offline (up to some retry limit)
                             if (remoteLaunch == null && details.state == ComputerDetails.State.OFFLINE && details.macAddress != null && --wakeHostTries >= 0) {
                                 try {
@@ -149,6 +150,16 @@ public class ShortcutTrampoline extends Activity {
                                     // so fallthrough into the offline error path.
                                     e.printStackTrace();
                                 }
+                            }
+
+                            // Don't start until the controller reminder has been dismissed
+                            if (details.state != ComputerDetails.State.UNKNOWN && holdForReminder(details, this)) {
+                                return;
+                            }
+
+                            // The poller, app lookup and reminder can all get here, but we must only launch once
+                            if (details.state != ComputerDetails.State.UNKNOWN && !launchHandled.compareAndSet(false, true)) {
+                                return;
                             }
 
                             if (details.state != ComputerDetails.State.UNKNOWN) {
@@ -265,6 +276,35 @@ public class ShortcutTrampoline extends Activity {
             managerBinder = null;
         }
     };
+
+    /** Returns true if the reminder is still up, in which case the launch carries on once it's dismissed */
+    private boolean holdForReminder(final ComputerDetails details, final ComputerManagerListener listener) {
+        synchronized (reminderLock) {
+            if (reminderDone) {
+                return false;
+            }
+            final ComputerDetails heldDetails = new ComputerDetails(details);
+            heldLaunch = new Runnable() {
+                @Override
+                public void run() {
+                    listener.notifyComputerUpdated(heldDetails);
+                }
+            };
+            return true;
+        }
+    }
+
+    private void onReminderDismissed() {
+        Runnable launch;
+        synchronized (reminderLock) {
+            reminderDone = true;
+            launch = heldLaunch;
+            heldLaunch = null;
+        }
+        if (launch != null) {
+            new Thread(launch).start();
+        }
+    }
 
     private void startRemoteAppLookup(final ComputerDetails details, final ComputerManagerListener listener) {
         new Thread() {
@@ -481,11 +521,24 @@ public class ShortcutTrampoline extends Activity {
 
         blockingLoadSpinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
                 getResources().getString(R.string.applist_connect_msg), true);
+
+        // The PC carries on waking up behind this
+        reminder = ControllerReminder.show(this, new Runnable() {
+            @Override
+            public void run() {
+                onReminderDismissed();
+            }
+        });
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+
+        if (reminder != null) {
+            reminder.close();
+            reminder = null;
+        }
 
         if (blockingLoadSpinner != null) {
             blockingLoadSpinner.dismiss();

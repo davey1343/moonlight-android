@@ -306,4 +306,13 @@
 
     <!-- Home Assistant -->
     <string name="ha_app_not_found">Couldn\'t find \"%1$s\" in the PC\'s game list</string>
+    <string name="ha_reminder_title">Switch your controller to this monitor</string>
+    <string name="ha_reminder_hold">Hold Square and PS for 3 seconds</string>
+    <string name="ha_reminder_switched">Switched to the monitor</string>
+    <string name="ha_reminder_connected">Controller connected</string>
+    <string name="ha_reminder_dismiss">Press X on the controller, or OK on the remote, to carry on</string>
+    <string name="ha_reminder_square">This monitor</string>
+    <string name="ha_reminder_cross">PS5</string>
+    <string name="ha_reminder_triangle">Steam Deck</string>
+    <string name="ha_reminder_circle">Not used</string>
 </resources>
