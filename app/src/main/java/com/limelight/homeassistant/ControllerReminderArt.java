@@ -6,18 +6,19 @@ import android.graphics.Path;
 import android.graphics.RectF;
 
 /**
- * Draws the "switch your controller" reminder: a simple gamepad with Square and PS being held,
- * next to a list of what each button switches to. Kept apart from the View so it's easy to preview.
+ * Draws the "switch your controller" reminder: a simple gamepad where Square is held first,
+ * then PS as well, next to a list of what each button switches to. Kept apart from the View so it's easy to preview.
  */
 class ControllerReminderArt {
     static final int WIDTH = 1280;
     static final int HEIGHT = 720;
 
     // One loop of the animation
-    static final long LOOP_MS = 6500;
-    private static final long PRESS_MS = 800;
-    private static final long HOLD_START_MS = 1200;
-    private static final long HOLD_END_MS = 4200;
+    static final long LOOP_MS = 9000;
+    private static final long SQUARE_MS = 900;
+    private static final long PS_MS = 2600;
+    private static final long HOLD_START_MS = 4000;
+    private static final long HOLD_END_MS = 7000;
 
     private static final int BACKGROUND = 0xFF0E1116;
     private static final int BODY = 0xFF1C222B;
@@ -35,7 +36,7 @@ class ControllerReminderArt {
     private static final float SQUARE_X = 538, SQUARE_Y = 318;
     private static final float PS_X = 400, PS_Y = 410;
 
-    String title = "", hold = "", switched = "", connected = "", dismissHint = "";
+    String title = "", step1 = "", step2 = "", step3 = "", switched = "", connected = "", dismissHint = "";
     String squareTarget = "", crossTarget = "", triangleTarget = "", circleTarget = "";
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -44,29 +45,59 @@ class ControllerReminderArt {
 
     void draw(Canvas c, long timeMs, boolean controllerConnected) {
         long t = timeMs % LOOP_MS;
-        boolean pressed = t >= PRESS_MS && t < HOLD_END_MS;
         boolean done = t >= HOLD_END_MS;
+        boolean squareHeld = t >= SQUARE_MS && !done;
+        boolean psHeld = t >= PS_MS && !done;
+        int step = done ? 4 : t >= HOLD_START_MS ? 3 : t >= PS_MS ? 2 : 1;
         float progress = Math.max(0, Math.min(1, (t - HOLD_START_MS) / (float)(HOLD_END_MS - HOLD_START_MS)));
 
         c.drawColor(BACKGROUND);
         text(c, title, WIDTH / 2f, 92, 44, TEXT, Paint.Align.CENTER, true);
 
-        drawController(c, t, pressed, done, progress);
+        drawController(c, t, step, squareHeld, psHeld, progress);
 
         drawTarget(c, SQUARE, squareTarget, 232, true);
         drawTarget(c, CROSS, crossTarget, 322, false);
         drawTarget(c, TRIANGLE, triangleTarget, 412, false);
         drawTarget(c, CIRCLE, circleTarget, 502, false);
 
-        text(c, done ? switched : hold, 400, 600, 30, done ? GOOD : ACCENT, Paint.Align.CENTER, true);
+        if (done) {
+            text(c, switched, WIDTH / 2f, 608, 34, GOOD, Paint.Align.CENTER, true);
+        } else {
+            drawStep(c, 1, step1, 80, 320, step);
+            drawStep(c, 2, step2, 420, 400, step);
+            drawStep(c, 3, step3, 840, 360, step);
+        }
 
         if (controllerConnected) {
-            text(c, connected, WIDTH / 2f, 650, 24, GOOD, Paint.Align.CENTER, false);
+            text(c, connected, WIDTH / 2f, 664, 24, GOOD, Paint.Align.CENTER, false);
         }
-        text(c, dismissHint, WIDTH / 2f, 690, 24, TEXT_DIM, Paint.Align.CENTER, false);
+        text(c, dismissHint, WIDTH / 2f, 700, 24, TEXT_DIM, Paint.Align.CENTER, false);
     }
 
-    private void drawController(Canvas c, long t, boolean pressed, boolean done, float progress) {
+    /** One of the three numbered steps along the bottom. Finished steps go green. */
+    private void drawStep(Canvas c, int number, String label, float x, float width, int currentStep) {
+        boolean current = number == currentStep;
+        boolean finished = number < currentStep;
+        rect.set(x, 566, x + width, 630);
+        fill(current ? 0xFF15303D : BODY);
+        c.drawRoundRect(rect, 18, 18, paint);
+        if (current) {
+            stroke(ACCENT, 3);
+            c.drawRoundRect(rect, 18, 18, paint);
+        }
+        badge(c, number, x + 38, 598, 18, current ? ACCENT : finished ? GOOD : UNUSED);
+        text(c, label, x + 70, 607, 26, current ? TEXT : TEXT_DIM, Paint.Align.LEFT, current);
+    }
+
+    private void badge(Canvas c, int number, float x, float y, float radius, int color) {
+        fill(color);
+        c.drawCircle(x, y, radius, paint);
+        text(c, String.valueOf(number), x, y + radius * 0.4f, radius * 1.2f, BACKGROUND, Paint.Align.CENTER, true);
+    }
+
+    private void drawController(Canvas c, long t, int step, boolean squareHeld, boolean psHeld, float progress) {
+        boolean done = step == 4;
         // Body with two grips
         path.reset();
         path.moveTo(230, 206);
@@ -113,18 +144,24 @@ class ControllerReminderArt {
         faceButton(c, TRIANGLE, 584, 272, false, 0);
         faceButton(c, CIRCLE, 630, 318, false, 0);
         faceButton(c, CROSS, 584, 364, false, 0);
-        faceButton(c, SQUARE, SQUARE_X, SQUARE_Y, pressed, progress);
+        faceButton(c, SQUARE, SQUARE_X, SQUARE_Y, squareHeld, progress);
+        if (!done) {
+            badge(c, 1, SQUARE_X - 25, SQUARE_Y - 31, 14, step == 1 ? ACCENT : GOOD);
+        }
 
         // PS button
-        fill(pressed ? ACCENT : PART);
-        c.drawCircle(PS_X, PS_Y, pressed ? 15 : 17, paint);
-        text(c, "PS", PS_X, PS_Y + 6, 16, pressed ? BACKGROUND : TEXT, Paint.Align.CENTER, true);
-        if (pressed) {
+        fill(psHeld ? ACCENT : PART);
+        c.drawCircle(PS_X, PS_Y, psHeld ? 15 : 17, paint);
+        text(c, "PS", PS_X, PS_Y + 6, 16, psHeld ? BACKGROUND : TEXT, Paint.Align.CENTER, true);
+        if (psHeld) {
             ring(c, PS_X, PS_Y, 25, progress);
+        }
+        if (step == 2 || step == 3) {
+            badge(c, 2, PS_X - 22, PS_Y - 30, 14, step == 2 ? ACCENT : GOOD);
         }
 
         // Seconds held so far
-        if (pressed && progress > 0) {
+        if (step == 3) {
             int seconds = Math.min(3, (int)(progress * 3) + 1);
             text(c, String.valueOf(seconds), 400, 282, 56, ACCENT, Paint.Align.CENTER, true);
         } else if (done) {

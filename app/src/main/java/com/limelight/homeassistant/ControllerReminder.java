@@ -116,7 +116,9 @@ public class ControllerReminder {
         ReminderView(Context context) {
             super(context);
             art.title = context.getString(R.string.ha_reminder_title);
-            art.hold = context.getString(R.string.ha_reminder_hold);
+            art.step1 = context.getString(R.string.ha_reminder_step1);
+            art.step2 = context.getString(R.string.ha_reminder_step2);
+            art.step3 = context.getString(R.string.ha_reminder_step3);
             art.switched = context.getString(R.string.ha_reminder_switched);
             art.connected = context.getString(R.string.ha_reminder_connected);
             art.dismissHint = context.getString(R.string.ha_reminder_dismiss);
@@ -124,7 +126,7 @@ public class ControllerReminder {
             art.crossTarget = context.getString(R.string.ha_reminder_cross);
             art.triangleTarget = context.getString(R.string.ha_reminder_triangle);
             art.circleTarget = context.getString(R.string.ha_reminder_circle);
-            setContentDescription(art.title + ". " + art.hold + ". " + art.dismissHint);
+            setContentDescription(art.title + ". " + art.step1 + ". " + art.step2 + ". " + art.step3 + ". " + art.dismissHint);
         }
 
         @Override
